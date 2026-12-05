@@ -4,6 +4,12 @@ Every PR that changes the app raises the version in `backend/package.json`
 and adds an entry here (rules: `AGENTS.md` → "Versioning"). The running
 version is visible at `GET /health` and as the MCP `serverInfo.version`.
 
+## [0.20.0] - 2026-12-05
+
+- The sidebar tree remembers which pages and sections are open (per browser
+  and organisation), so a page reload shows the same tree as before. Pages
+  that were deleted meanwhile and teams you left are dropped automatically.
+
 ## [0.19.2] - 2026-11-09
 
 - Fix: when the chat fails, it now says why instead of only "Es ist ein

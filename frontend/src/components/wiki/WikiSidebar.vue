@@ -386,6 +386,11 @@ import IconClose from '~icons/mdi/close'
 import IconPanelLeft from '~icons/mdi/dock-left'
 import IconLock from '~icons/mdi/lock-outline'
 import IconPencil from '~icons/mdi/pencil-outline'
+import {
+  loadTreeState,
+  pruneTreeState,
+  saveTreeState,
+} from '@/utils/wikiTreeState'
 import type {
   WikiMovePayload,
   WikiScope,
@@ -409,12 +414,62 @@ const { t } = useI18n()
 
 const tenantId = computed(() => String(route.params.tenantId ?? ''))
 
+// ----- expansion state (shared with WikiTreeItem via provide) --------------
+
+const expandedIds = ref(new Set<string>())
+provide('wikiExpandedIds', expandedIds)
+
+/** collapsed sidebar sections ('personal', 'organisation', 'team:<id>') */
+const collapsedSections = ref(new Set<string>())
+
+// Remembered per browser and organisation (localStorage), see wikiTreeState.
+const restoreTreeState = (id: string) => {
+  const stored = loadTreeState(id)
+  expandedIds.value = new Set(stored.expanded)
+  collapsedSections.value = new Set(stored.collapsedSections)
+}
+
+/**
+ * Forget nodes/sections that no longer exist. Only called right after a
+ * successful tree load for `id`, so the tree in the store belongs to it.
+ */
+const pruneStoredTreeState = (id: string) => {
+  if (id !== tenantId.value) return
+  const pruned = pruneTreeState(
+    {
+      expanded: [...expandedIds.value],
+      collapsedSections: [...collapsedSections.value],
+    },
+    wiki.state.tree,
+  )
+  if (pruned.expanded.length !== expandedIds.value.size) {
+    expandedIds.value = new Set(pruned.expanded)
+  }
+  if (pruned.collapsedSections.length !== collapsedSections.value.size) {
+    collapsedSections.value = new Set(pruned.collapsedSections)
+  }
+}
+
+watch([expandedIds, collapsedSections], ([expanded, sections]) => {
+  saveTreeState(tenantId.value, {
+    expanded: [...expanded],
+    collapsedSections: [...sections],
+  })
+})
+
 // (re)load the tree whenever the tenant context changes
 watch(
   tenantId,
   (id) => {
     if (id) {
-      wiki.loadTree(id)
+      // Restore which nodes/sections were open last time in this browser, so a
+      // reload shows the same tree. Ids of pages deleted meanwhile are dropped
+      // once the fresh tree is in.
+      restoreTreeState(id)
+      wiki
+        .loadTree(id)
+        .then(() => pruneStoredTreeState(id))
+        .catch(() => {})
       // The tree rows show the icon configured for a page's type, so the
       // knowledge config is needed here too — not only once a page is open.
       // `loadConfig` is a no-op when it is already cached.
@@ -430,7 +485,11 @@ watch(
 // Refresh the tree when the tab comes back into view so it never lags behind.
 const refreshTreeOnVisible = () => {
   if (document.visibilityState === 'visible' && tenantId.value) {
-    wiki.loadTree(tenantId.value).catch(() => {})
+    const id = tenantId.value
+    wiki
+      .loadTree(id)
+      .then(() => pruneStoredTreeState(id))
+      .catch(() => {})
   }
 }
 onMounted(() =>
@@ -466,11 +525,6 @@ const tenantMenuItems = computed(() =>
   })),
 )
 
-// ----- expansion state (shared with WikiTreeItem via provide) --------------
-
-const expandedIds = ref(new Set<string>())
-provide('wikiExpandedIds', expandedIds)
-
 // ----- drag & drop (shared drag state + move handler) ----------------------
 
 /** The page currently being dragged (null while idle). Read by WikiTreeItem. */
@@ -501,7 +555,6 @@ const onMove = async (payload: WikiMovePayload) => {
 
 // ----- tree section collapse state -----------------------------------------
 
-const collapsedSections = ref(new Set<string>())
 const toggleSection = (key: string) => {
   const next = new Set(collapsedSections.value)
   if (next.has(key)) {
